@@ -94,3 +94,40 @@ test("lending is normalized independently of import",()=>{
       setValue:v=>{values[n-2]=v}})}},2,5);
   assert.deepEqual(values,["Not applicable","On loan","Unknown","Unknown"]);
 });
+
+test("verify physical links before archive, survive a partial write and replay",()=>{
+  const sheets=emptySheets();
+  let tab;
+  const records = [];
+  const ledger={getLastRow:()=>records.length,
+    getDataRange:()=>({getDisplayValues:()=>records}),
+    getRange:row=>({setValues:data=>records.splice(row-1,data.length,...data),setNumberFormat(){}})};
+  const book={getSheetByName:n=>n==="ورود ابری"?tab:null,
+    insertSheet:()=>{tab=ledger;tab.setFrozenRows=()=>{};return tab;}};
+  const inbox={id:1,getId:()=>1}, archive={id:2,getId:()=>2};
+  let storage=inbox, moves=0,seq=0;
+  Object.assign(runtime,{Utilities:{getUuid:()=>"key-"+ ++seq},
+    hkParents:(f,id)=>storage.id===id,hkHash:()=>hash,
+    hkWorksheetState:()=>Object.fromEntries(Object.entries(sheets).map(([k,s])=>[k,hkRead(s,HK_FIELDS[k])]))});
+  const file={getId:()=>"sample",getName:()=>"EXAMPLE-01__shelf.jpg",getBlob:()=>null,
+    moveTo:dest=>{storage=dest;moves++;}};
+  const run=()=>runtime.hkProcessFile(file,inbox,archive,book,
+    {sha256:hash,observations,failOnce:true},{"EXAMPLE-01":"برلین"});
+  assert.throws(run,/injected_sheet_write_failure/);
+  assert.equal(storage,inbox);
+  assert.equal(records[1][2],"retry");
+  assert.equal(sheets.books.getLastRow(),3);
+  assert.equal(sheets.copies.getLastRow(),1);
+  run();
+  assert.equal(records[1][2],"archived");
+  assert.equal(storage,archive);
+  assert.deepEqual(Object.values(sheets).map(s=>s.getLastRow()-1),[2,2,1,4]);
+  run();
+  assert.equal(moves,1);
+  storage=inbox;
+  const cp=sheets.copies.getDataRange().getDisplayValues();
+  cp[1][cp[0].indexOf("book_id")]="broken";
+  assert.throws(run,/unconfirmed_sheet_write/);
+  assert.equal(storage,inbox);
+  assert.equal(moves,1);
+});
