@@ -5,7 +5,7 @@ on:
     paths: ['site/**', '*.py', '.github/workflows/pages.yml', 'cloud/**']
   workflow_dispatch:
   schedule:
-    - cron: '47 * * * *'
+    - cron: '17 2,14 * * *'
 
 permissions: {}
 concurrency:
@@ -29,12 +29,6 @@ jobs:
           python-version: '3.12'
       - run: python -B -m unittest discover -s . -v
       - run: node --check site/catalog.js && node cloud/test_worker.cjs
-      # Use the reviewed renderer without enabling the proposed site on Pages.
-      - uses: actions/checkout@v6
-        with:
-          ref: 2071fcacaab5f98027d9da32680f3fd455ad9f31
-          path: review-ui
-          persist-credentials: false
       - id: google
         uses: google-github-actions/auth@v3
         with:
@@ -52,17 +46,13 @@ jobs:
           mkdir publish
           python -B sync.py publish/catalog.json
           cp site/{index.html,style.css,catalog.js,Vazirmatn.woff2,Vazirmatn-OFL.txt,.nojekyll} publish/
-      - name: Build and verify private review page
-        run: |
-          python -B review-ui/preview.py publish/catalog.json review.html
-          python -B cloud/check_preview.py publish/catalog.json review.html
       - uses: actions/upload-pages-artifact@v4
-        if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_APPROVED == 'true' && false
+        if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_PAUSED != 'true'
         with:
           path: publish
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_APPROVED == 'true' && false
+    if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_PAUSED != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

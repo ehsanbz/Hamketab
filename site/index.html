@@ -3,30 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>هم‌کتاب، پراکنده در شهر</title>
-  <meta name="description" content="هم‌کتاب، کتابخانه‌ای پراکنده در شهر. جست‌وجو در فهرست کتاب‌های ساکنان برلین و دیگر شهرهای آلمان.">
+  <title>هم‌کتاب | فهرست کتاب‌های کاغذی ایرانیان آلمان</title>
+  <meta name="description" content="فهرست کتاب‌های کاغذی ایرانیان آلمان">
+  <meta name="theme-color" content="#0e4141">
+  <meta property="og:title" content="هم‌کتاب">
+  <meta property="og:description" content="فهرست کتاب‌های کاغذی ایرانیان آلمان">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="هم‌کتاب">
+  <meta name="twitter:description" content="فهرست کتاب‌های کاغذی ایرانیان آلمان">
   <link rel="stylesheet" href="style.css">
   <script src="catalog.js" defer></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="wrap">
-      <h1>هم‌کتاب، پراکنده در شهر</h1>
-      <p>فهرست کتاب‌های ساکنان برلین و دیگر شهرهای آلمان</p>
-    </div>
-  </header>
-  <main class="wrap">
-    <section id="welcome" hidden aria-labelledby="welcome-title">
-      <div>
-        <h2 id="welcome-title">هر خانه، یک قفسه از کتابخانهٔ شهر</h2>
-        <p>هم‌کتاب از برلین شروع می‌شود. کتاب‌ها در خانه‌های صاحبانشان می‌مانند و اینجا، در یک فهرست مشترک، کنار هم می‌نشینند.</p>
-        <p class="notice">نخستین عنوان‌ها پس از بررسی در همین صفحه نمایش داده می‌شوند.</p>
-      </div>
-      <svg viewBox="0 0 420 252" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <header>
+    <div class="wrap mast">
+      <div><h1>هم‌کتاب</h1><p>فهرست کتاب‌های کاغذی ایرانیان آلمان</p></div>
+      <svg viewBox="0 0 420 252" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
         <path d="M9 231h402M24 237h372M38 231V108h32v123m-32-115h32m-32 6h32m-32 94h32m-32 5h32M54 144v45"/>
         <path d="M70 231V91l33-24 33 24v140M70 97h66m-59-11h52m-50 12v132m48-132v132M91 231v-26q12-12 24 0v26m-12-30v30"/>
         <path id="windows" d="M88 115h9v16h-9zM109 115h9v16h-9zM88 142h9v16h-9zM109 142h9v16h-9zM88 169h9v16h-9zM109 169h9v16h-9z"/>
-        <path d="M136 231V129h19v102m-19-92h19m-19 82h19M155 231V111h31v120m-31-106h31m-31 89h31m-31 5h31"/>
+        <path stroke="#e8a181" d="M136 231V129h19v102m-19-92h19m-19 82h19M155 231V111h31v120m-31-106h31m-31 89h31m-31 5h31"/>
         <circle cx="170.5" cy="145" r="5"/>
         <path d="M208 229l-22-116 20-4 22 118-20 4m-19-105 19-4m-2 98 20-4"/>
         <path d="M228 231V147h65v84m-68-84 12-22h47l12 22m-53-22v-12h9v12m-24 28h65m-65 44h65m-41 34v-17q9-10 18 0v17"/>
@@ -34,37 +32,29 @@
         <path d="M259 125l2-48m5 0 2 48m-6-75 1-27h1l1 27m-1-27V8m-14 53h27m-27 5h27m-25 5h23"/>
         <circle cx="263.5" cy="63.5" r="13.5"/>
         <path d="M293 231V87h37v144m-37-135h37m-37 5h37m-37 111h37m-37 9h37M306 121h11v59h-11zM330 231V113h17v118m-17-107h17m-17 84h17m-17 6h17M347 231V141h34v90m-34-82h34m-34 70h34m-17-50v28"/>
-        <path d="M163 62q6-2 10 4 2-7 9-8m12 23q4-1 8 3 2-5 7-6M316 41q7-2 12 4 3-7 11-8"/>
+        <path stroke="#e8a181" d="M163 62q6-2 10 4 2-7 9-8m12 23q4-1 8 3 2-5 7-6M316 41q7-2 12 4 3-7 11-8"/>
       </svg>
-    </section>
-    <section class="controls" hidden aria-label="جست‌وجو و فیلترهای فهرست">
-      <label for="query">جست‌وجو
-        <input id="query" type="search" placeholder="عنوان، نویسنده، مترجم یا شابک" dir="auto" autocomplete="off">
+    </div>
+  </header>
+  <main class="wrap">
+    <form id="filters" role="search" aria-label="جست‌وجو در فهرست" hidden>
+      <label id="search">جست‌وجو
+        <input id="query" type="search" autocomplete="off" placeholder="عنوان، نویسنده، مترجم یا شابک">
       </label>
-      <label id="city-filter" for="city" hidden>شهر
-        <select id="city"><option value="">همهٔ شهرها</option></select>
-      </label>
-      <label for="language">زبان
-        <select id="language"><option value="">همهٔ زبان‌ها</option></select>
-      </label>
-      <label id="loan-filter" for="loan" hidden>امانت
-        <select id="loan">
-          <option value="">همهٔ کتاب‌ها</option>
-          <option value="yes">امکان امانت اعلام‌شده</option>
-        </select>
-      </label>
-      <label id="member-filter" for="member" hidden>کاربر
-        <select id="member"><option value="">همهٔ کاربران</option></select>
-      </label>
-      <button id="reset" type="button" hidden>پاک‌کردن فیلترها</button>
-    </section>
-    <section class="results" aria-label="فهرست کتاب‌ها">
+      <label>شهر<select id="city"><option value="">همهٔ شهرها</option></select></label>
+      <label>موضوع<select id="topic"><option value="">همهٔ موضوع‌ها</option></select></label>
+      <label>گونه<select id="genre"><option value="">همهٔ گونه‌ها</option></select></label>
+      <label>زبان<select id="language"><option value="">همهٔ زبان‌ها</option></select></label>
+      <label id="member-filter" hidden>عضو<select id="member"><option value="">همهٔ اعضا</option></select></label>
       <div class="toolbar">
-        <p id="status" role="status">در حال دریافت فهرست…</p>
-        <noscript>برای نمایش فهرست، جاوااسکریپت مرورگر را فعال کنید.</noscript>
+        <p id="status" role="status"></p>
+        <label id="loan"><input type="checkbox" id="available">فقط قابل امانت</label>
+        <button type="reset" id="reset">پاک‌کردن فیلترها</button>
       </div>
-      <ul id="books" aria-label="کتاب‌ها"></ul>
-    </section>
+    </form>
+    <p id="message" role="status">در حال دریافت فهرست…</p>
+    <noscript>برای نمایش فهرست، جاوااسکریپت مرورگر را فعال کنید.</noscript>
+    <ul id="books" aria-label="کتاب‌ها"></ul>
   </main>
 </body>
 </html>

@@ -3,8 +3,9 @@ import unittest
 import uuid
 from pathlib import Path
 
-from catalog import BOOKS, COPIES, SCHEMA, export, isbn13, plan, table
+from catalog import BOOKS, COPIES, SCHEMA, isbn13, plan, table
 from inbox import filename_member
+from sync import build, project, loan_state
 
 
 class CatalogTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class CatalogTests(unittest.TestCase):
     def test_intake_with_overlaps_replay_owner_and_manual_edits(self):
         state = {tab: [] for tab in SCHEMA}
         book = dict(title="باغ کاغذی", author="نویسندهٔ نمونه", language="فارسی",
-                    isbn="9780140328721", publisher="ناشر نمونه", year="۱۴۰۲")
+                    isbn="9780140328721", publisher="ناشر نمونه", year="۱۴۰۲", city="برلین")
         first = dict(book, photo_id="1" * 64, slot="1", member_id="m1")
         observations = [
             first,
@@ -31,7 +32,7 @@ class CatalogTests(unittest.TestCase):
         ]
         additions, counts = plan(state, observations)
         self.assertEqual(counts, dict(books=2, copies=3, duplicates=2, review=2))
-        self.assertEqual(additions[COPIES][0]["loan_status"], "")
+        self.assertEqual(additions[COPIES][0]["loan_status"], "Unknown")
         self.assertEqual(additions[COPIES][0]["book_id"], additions[COPIES][1]["book_id"])
         additions[BOOKS][0]["author"] = "اصلاح دستی"
         replay, counts = plan(additions, observations)
@@ -49,33 +50,61 @@ class CatalogTests(unittest.TestCase):
         _, counts = plan(state, [dict(item, photo_id="2" * 64, edition="")])
         self.assertEqual(counts, dict(books=0, copies=0, duplicates=0, review=1))
 
-    def test_safe_export_and_last_good(self):
+    def test_review_and_manual_edits(self):
+        item = dict(photo_id="1" * 64, slot="1", title="عنوان", author="نویسنده",
+                    language="فارسی", publisher="Press", member_id="m1", loan_status="Available",
+                    loan_allowed="Yes")
+        data, counts = plan({key: [] for key in SCHEMA}, [item])
+        self.assertEqual(counts["review"], 1)
+        self.assertEqual(data[COPIES][0]["loan_allowed"], "Unknown")
+        data[COPIES][0].update(city="برلین", loan_allowed="Yes", loan_status="On loan")
+        data[BOOKS][0].update(genre="رمان", topics="هویت")
+        replay, counts = plan(data, [item, dict(item, photo_id="b" * 64, city="برلین")])
+        self.assertFalse(replay[BOOKS] or replay[COPIES])
+        self.assertEqual(counts["duplicates"], 2)
+        self.assertEqual(data[COPIES][0]["loan_status"], "On loan")
+        self.assertEqual(data[BOOKS][0]["topics"], "هویت")
+
+    def test_projection(self):
+        reg = [dict(city_key="berlin", city_fa="برلین", genre="رمان", topic="هویت"),
+               dict(city_key="hamburg", city_fa="هامبورگ", genre="تاریخ", topic="جامعه")]
+        book = dict(book_id="k1", title="الف", author="نویسنده", language="فارسی", approved="تأیید",
+                    translator="مترجم", isbn="9780140328721", genre="رمان", topics="هویت؛ جامعه",
+                    private_note="SENSITIVE", photo_id="SENSITIVE")
+        copies = [dict(book_id="k1", member_id="SENSITIVE", city="Berlin", loan_allowed="Yes",
+                       loan_status="Available"), dict(book_id="k1", city="Hamburg", loan_allowed="Yes",
+                                                      loan_status="On loan")]
+        result = project([book, dict(book, approved="", book_id="k2")], copies, reg)
+        self.assertEqual(len(result), 1)
+        self.assertNotIn("SENSITIVE", json.dumps(result))
+        self.assertEqual(result[0]["topics"], ["هویت","جامعه"])
+        self.assertEqual(result[0]["access"], [{"city":"برلین","states":["available"]},
+                                                {"city":"هامبورگ","states":["on_loan"]}])
+        for bad in [dict(city="Unregistered"), dict(city="Private street 7")]:
+            with self.assertRaises((ValueError, KeyError)):
+                project([book], [dict(copies[0], **bad)], reg)
+        for key, value in [("author","https://example.test"), ("publisher","PERSON-01"),
+                           ("translator","test@example.org"), ("edition","+49 123 456 789"),
+                           ("topics","unknown"), ("isbn","12345")]:
+            with self.assertRaises(ValueError):
+                project([dict(book, **{key:value})], copies, reg)
+
+    def test_status(self):
+        for permission, status, expected in [
+            ("No", "Available", "not_lendable"), ("Unknown","Available","unknown"),
+            ("Yes","","status_unknown"), ("Yes","Unknown","status_unknown"),
+            ("Yes","On loan","on_loan"), ("Yes","Available","available"), ("","","unknown")]:
+            self.assertEqual(loan_state(dict(loan_allowed=permission,loan_status=status)),expected)
+
+    def test_last_good(self):
         out = Path(__file__).with_name(f"catalog-test-{uuid.uuid4().hex}.local.json")
         try:
-            rows = table(BOOKS, [
-                ["title", "author", "language", "approved", "private_note"],
-                ["A title", "An author", "انگلیسی", "تأیید", "secret marker"],
-                ["Unapproved", "Someone", "فارسی", "", "private"],
-            ], ("title", "author", "language", "approved"))
-            export(rows, out)
-            rows[0].update(translator="A translator", isbn="9780140328721",
-                           publisher="A publisher", member_id="PRIVATE_ID", city="PRIVATE_CITY",
-                           public_cities="برلین؛ هامبورگ", public_lending_cities="برلین")
-            export(rows, out)
-            self.assertEqual(json.loads(out.read_text(encoding="utf-8")), [{
-                "title": "A title", "author": "An author", "language": "انگلیسی",
-                "translator": "A translator", "isbn": "9780140328721",
-                "publisher": "A publisher", "year": "", "edition": "",
-                "access": [{"city": "برلین", "lendable": True}, {"city": "هامبورگ", "lendable": False}],
-            }])
-            previous = out.read_bytes()
-            rows[0]["title"] = "https://example.com/private"
+            out.write_bytes(b"previous")
             with self.assertRaises(ValueError):
-                export(rows, out)
-            self.assertEqual(out.read_bytes(), previous)
+                build([[["corrupt"]]], out)
+            self.assertEqual(out.read_bytes(),b"previous")
         finally:
             out.unlink(missing_ok=True)
-
 
 if __name__ == "__main__":
     unittest.main()
