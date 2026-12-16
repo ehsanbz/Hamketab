@@ -1,0 +1,17 @@
+.local/
+__pycache__/
+*.local.json
+*.xlsx
+/Inbox/
+.env*
+*.pem
+*.key
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.json
+!site/catalog.json
+*.html
+!site/index.html

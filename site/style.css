@@ -1,0 +1,129 @@
+@font-face {
+  font-family: Vazirmatn;
+  src: url("./Vazirmatn.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --paper: #fcfbf7;
+  --ink: #262822;
+  --muted: #565c51;
+  --green: #214739;
+  --rule: #dcded4;
+  font: 16px/1.75 Vazirmatn, Tahoma, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.wrap { width: min(100% - 3.5rem, 66rem); margin-inline: auto; }
+.masthead .wrap { border-bottom: 1px solid var(--rule); padding-block: 1.45rem 1rem; }
+.masthead h1 { margin: 0; color: var(--green); font-size: clamp(1.8rem, 4vw, 2.4rem); line-height: 1.25; font-weight: 750; }
+.masthead p { margin: .28rem 0 0; color: var(--muted); font-size: .9rem; }
+#welcome {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: 7%;
+  padding-block: clamp(3rem, 9vw, 8rem);
+  border-bottom: 1px solid var(--rule);
+}
+#welcome h2 { font-size: clamp(1.35rem, 2.4vw, 1.85rem); line-height: 1.6; margin: 0; }
+#welcome p { margin: .9rem 0 0; line-height: 2; max-width: 29rem; }
+#welcome .notice { color: var(--muted); font-size: .92rem; }
+#welcome svg { width: 100%; color: var(--green); }
+@media (max-width: 45rem) {
+  #welcome { grid-template-columns: 1fr; gap: 2rem; padding-block: 2.5rem; }
+  #welcome svg { max-width: 21rem; justify-self: center; }
+}
+.controls {
+  align-items: end;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  display: grid;
+  gap: .75rem 1.15rem;
+  grid-template-columns: minmax(0, 1fr) repeat(4, minmax(0, 8.5rem)) auto;
+  inset-block-start: 0;
+  padding-block: 1rem;
+  position: sticky;
+  z-index: 1;
+}
+.controls:has(#member-filter[hidden]) { grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 9.5rem)) auto; }
+.controls:has(#city-filter[hidden]):has(#member-filter[hidden]) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 10rem) auto;
+}
+label { display: block; color: var(--muted); font-size: .82rem; }
+input, select, button { font: inherit; }
+input, select {
+  width: 100%;
+  min-height: 2.65rem;
+  display: block;
+  margin-block-start: .2rem;
+  padding: .38rem .65rem;
+  border: 1px solid #aeb6a8;
+  border-radius: .24rem;
+  background: #fffefa;
+  color: var(--ink);
+  font-size: .92rem;
+}
+input::placeholder { color: #646a60; opacity: 1; }
+button {
+  min-height: 2.65rem;
+  border: 0;
+  color: var(--green);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+  cursor: pointer;
+  font-size: .82rem;
+}
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.results { padding-bottom: 2.5rem; }
+.toolbar { padding-block: .8rem; border-bottom: 1px solid var(--rule); }
+#status { margin: 0; color: var(--muted); font-size: .85rem; }
+#books { margin: 0; padding: 0; list-style: none; }
+#books li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: .55rem 2rem;
+  overflow-wrap: anywhere;
+  padding-block: 1.08rem;
+  border-bottom: 1px solid var(--rule);
+}
+#books h2 { margin: 0; font-size: clamp(1.06rem, 2.25vw, 1.25rem); font-weight: 700; }
+#books p { margin: .2rem 0 0; color: var(--muted); font-size: .91rem; }
+#books .entry-access { color: var(--green); font-size: .84rem; margin-block-start: .35rem; }
+#books dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .12rem .75rem;
+  margin: .12rem 0 0;
+  font-size: .81rem;
+}
+#books dt { color: var(--muted); }
+#books dd { justify-self: start; margin: 0; }
+.holders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem .7rem;
+  margin-block-start: .38rem;
+  color: var(--green);
+  font-size: .8rem;
+}
+@media (max-width: 39rem) {
+  .wrap { width: calc(100% - 2rem); }
+  .masthead .wrap { padding-block: 1.1rem .85rem; }
+  .controls, .controls:has(#member-filter[hidden]), .controls:has(#city-filter[hidden]):has(#member-filter[hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .55rem .65rem;
+    padding-block: .65rem;
+  }
+  label[for="query"] { grid-column: 1 / -1; }
+  #reset { justify-self: start; }
+  #books li { grid-template-columns: minmax(0, 1fr); gap: .45rem; padding-block: .95rem; }
+  #books dl { grid-template-columns: minmax(4rem, auto) minmax(0, 1fr); justify-self: start; }
+}
