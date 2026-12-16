@@ -51,7 +51,8 @@ jobs:
           if [[ "$SOURCE" == sheets ]]; then
             python -B catalog.py sync --out publish/catalog.json
           elif [[ -z "$SOURCE" && -z "$HAMKETAB_SHEET_ID" ]]; then
-            python -c 'import json; assert json.load(open("site/catalog.json")) == []'
+            # Only the reviewed snapshot may ship while live Sheets sync is disabled.
+            echo '5a1f83afad6f3caa714fbd246a3f6a9c1b815df3c099b2a102c3a210f5024b10  site/catalog.json' | sha256sum --check
             cp site/catalog.json publish/
           else
             exit 1
