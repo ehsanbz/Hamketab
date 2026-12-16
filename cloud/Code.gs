@@ -247,6 +247,22 @@ function hkSaveLedger(table, row, data) {
   SpreadsheetApp.flush();
 }
 
+function hkAwaitReview(file, spreadsheet, members, ledger) {
+  const id = file.getId(), modified = file.getLastUpdated().getTime();
+  const prior = ledger.rows.filter(r => r.data.file_id === id);
+  if (prior.some(r => Date.parse(r.data.updated_at) >= modified)) return false;
+  const hash = hkHash(file.getBlob());
+  if (prior.some(r => r.data.sha256 === hash)) return false;
+  const [member, city] = hkMember(file.getName(),members);
+  const error = !member ? 'unknown_member' : !city ? 'missing_city' : 'awaiting_transcription';
+  const record = {file_id:id, sha256:hash, state:'needs_review', error};
+  const row = ledger.sheet.getLastRow()+1;
+  hkSaveLedger(ledger,row,record);
+  const stored = hkLedger(spreadsheet).rows.find(r=>r.row===row)?.data;
+  if (!stored || Object.keys(record).some(k=>stored[k]!==record[k])) throw Error('unconfirmed_sheet_write_ledger');
+  return true;
+}
+
 function hkRunInbox(config, spreadsheet) {
   const inbox = DriveApp.getFolderById(config.INBOX_ID);
   const archive = DriveApp.getFolderById(config.ARCHIVE_ID);
@@ -255,15 +271,19 @@ function hkRunInbox(config, spreadsheet) {
   const reviewed = JSON.parse(config.props.getProperty('REVIEWED_JSON') || '{}');
   const files = inbox.getFiles();
   const until = Date.now() + 160000;
-  let visited = 0;
+  let visited = 0, pending;
   while (files.hasNext() && visited < 25 && Date.now() < until) {
     const file = files.next();
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.getMimeType())) continue;
     const testOnly = Boolean(fixtures[file.getId()]);
     const source = testOnly ? fixtures[file.getId()] : reviewed[file.getId()];
-    if (!source) continue; // No third-party image recognition is authorized.
-    visited++;
     try {
+      if (!source) {
+        if (!pending) pending=hkLedger(spreadsheet);
+        if (hkAwaitReview(file,spreadsheet,config.members,pending)) visited++;
+        continue;
+      }
+      visited++;
       hkProcessFile(file, inbox, archive, spreadsheet, source, config.members, testOnly);
     } catch (error) {
       console.warn('Photo retained for retry or review.');
@@ -278,7 +298,7 @@ function hkProcessFile(file, inbox, archive, spreadsheet, fixture, members, test
   const ledger = hkLedger(spreadsheet);
   const prior = ledger.rows.find(entry => entry.data.file_id === file.getId() && entry.data.sha256 === hash);
   if (!prior && ledger.rows.some(entry => entry.data.sha256 === hash &&
-      !['verified', 'archived'].includes(entry.data.state))) throw Error('duplicate_waits_for_original');
+      !['verified', 'archived','needs_review'].includes(entry.data.state))) throw Error('duplicate_waits_for_original');
   const row = prior ? prior.row : ledger.sheet.getLastRow() + 1;
   const record = prior ? { ...prior.data } : { file_id: file.getId(), sha256: hash, state: 'prepared', error: '' };
   try {
@@ -296,6 +316,8 @@ function hkProcessFile(file, inbox, archive, spreadsheet, fixture, members, test
         const planned=other ? other.data.plan_json : JSON.stringify(newPlan);
         if (planned.length > 40000) throw Error('plan_too_large');
         record.plan_json = planned;
+        record.state = 'prepared';
+        record.error = '';
         hkSaveLedger(ledger, row, record);
       }
       const plan = JSON.parse(record.plan_json);

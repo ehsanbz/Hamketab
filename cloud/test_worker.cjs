@@ -113,6 +113,13 @@ test("verify physical links before archive, survive a partial write and replay",
     moveTo:dest=>{storage=dest;moves++;}};
   const run=()=>runtime.hkProcessFile(file,inbox,archive,book,
     {sha256:hash,observations,failOnce:true},{"EXAMPLE-01":"برلین"});
+  file.getLastUpdated=()=>new Date(0);
+  assert.equal(runtime.hkAwaitReview(file,book,{},runtime.hkLedger(book)),true);
+  assert.equal(runtime.hkAwaitReview(file,book,{},runtime.hkLedger(book)),false);
+  assert.equal(records.length,2);
+  assert.equal(records[1][2],"needs_review");
+  assert.equal(records[1][5],"unknown_member");
+  assert.equal(moves,0);
   assert.throws(run,/injected_sheet_write_failure/);
   assert.equal(storage,inbox);
   assert.equal(records[1][2],"retry");
