@@ -5,7 +5,7 @@ on:
     paths: ['site/**', '*.py', '.github/workflows/pages.yml', 'cloud/**']
   workflow_dispatch:
   schedule:
-    - cron: '27 * * * *'
+    - cron: '47 * * * *'
 
 permissions: {}
 concurrency:

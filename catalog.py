@@ -16,10 +16,9 @@ REQUIRED = ("title", "author", "language")
 EDITION = ("publisher", "year", "edition")
 PUBLIC = (*REQUIRED, "translator", "isbn", *EDITION)
 PREVIEW = PUBLIC
-PUBLIC_CITY_COLUMNS = ("public_cities", "public_lending_cities")
 HEADER_KEYS = {"امکان امانت": "loan_allowed", "وضعیت امانت": "loan_status"}
 SCHEMA = {
-    BOOKS: ("book_id", *REQUIRED, "isbn", *EDITION, "approved", "private_note", "translator"),
+    BOOKS: ("book_id", *REQUIRED, "isbn", *EDITION, "approved", "private_note", "translator", "genre", "topics"),
     COPIES: ("copy_id", "book_id", "member_id", "copy_ref", "loan_status", "city", "loan_allowed"),
     REVIEW: ("observation_id", "photo_id", "slot", "reason", "visible_title", "member_id", "city", "status"),
     LOG: ("observation_id", "photo_id", "slot", "result"),
@@ -116,14 +115,14 @@ def plan(state, observations):
         if not reason:
             book, reason = match(books, item)
         if not reason and book is None:
-            book = dict(item, book_id=uuid.uuid4().hex, approved="", private_note="")
+            book = dict(item, book_id=uuid.uuid4().hex, approved="", private_note="", genre="", topics="")
             books.append(book)
             additions[BOOKS].append(book)
             counts["books"] += 1
         # A known book can still need review for missing copy ownership or imprint details.
         metadata_issue = source.get("metadata_issue", "").strip()
         reason = "؛ ".join(filter(None, (reason, metadata_issue,
-                                         "" if member else "عضو قفسه مشخص نشده است")))
+                                         ("شهر نسخه مشخص نیست" if not city else "") if member else "عضو قفسه مشخص نشده است")))
         if reason:
             additions[REVIEW].append(dict(observation_id=key, photo_id=photo, slot=slot,
                                           reason=reason, visible_title=item["title"],
@@ -136,45 +135,13 @@ def plan(state, observations):
             if copy_result == "copies":
                 copies.add(copy)
                 additions[COPIES].append(dict(zip(
-                    SCHEMA[COPIES], (uuid.uuid4().hex, *copy, source.get("loan_status", "").strip(), city,
-                                     source.get("loan_allowed", "").strip())
+                    SCHEMA[COPIES], (uuid.uuid4().hex, *copy, "Unknown", city, "Unknown")
                 )))
             counts[copy_result] += 1
             if not reason:
                 result = copy_result
         additions[LOG].append(dict(observation_id=key, photo_id=photo, slot=slot, result=result))
     return additions, counts
-
-
-def publishable(rows):
-    output = []
-    for row in rows:
-        if row["approved"] != "تأیید":
-            continue
-        book = {key: row.get(key, "") for key in PUBLIC}
-        if (not all(book[key] for key in REQUIRED) or
-                (book["isbn"] and not isbn13(book["isbn"])) or any(
-            re.search(r"https?\s*:|www\.|@|(?:t\.me|drive\.google\.com|docs\.google\.com)/|"
-                      r"(?:[+＋]?[\d][\s().-]*){8,}|\b[A-Za-z0-9_-]{25,}\b", value, re.I)
-            for key, value in book.items() if key != "isbn"
-        )):
-            raise ValueError("An approved row failed the public metadata check")
-        cities, lendable = (
-            list(dict.fromkeys(part.strip() for part in re.split(r"[,،;؛\n]", row.get(key, ""))
-                               if part.strip()))
-            for key in PUBLIC_CITY_COLUMNS
-        )
-        if (not set(lendable) <= set(cities) or any(
-                len(city) > 60 or not all(c.isalpha() or c in " -'’\u200c" for c in city)
-                for city in cities)):
-            raise ValueError("Use only approved city names and a subset for lending")
-        book["access"] = [{"city": city, "lendable": city in lendable} for city in cities]
-        output.append(book)
-    return output
-
-
-def export(rows, path):
-    atomic_text(path, json.dumps(publishable(rows), ensure_ascii=False, indent=2) + "\n")
 
 
 def atomic_text(path, data):
@@ -229,7 +196,7 @@ def main():
     subs = parser.add_subparsers(dest="command", required=True)
     sync = subs.add_parser("sync")
     sync.add_argument("--out", type=Path, default=SITE / "catalog.json")
-    sync.add_argument("--values", type=Path, help="Local connector readback of Books as a JSON cell grid")
+    sync.add_argument("--values", type=Path, help="Local array of the five allowlisted ranges in sync.BLOCKS order")
     ingest = subs.add_parser("ingest")
     ingest.add_argument("observations", type=Path)
     ingest.add_argument("--apply", action="store_true")
@@ -240,11 +207,8 @@ def main():
         print(hashlib.sha256(args.photo.read_bytes()).hexdigest())
         return
     if args.command == "sync":
-        if args.values:
-            values = json.loads(args.values.read_text(encoding="utf-8-sig"))
-        else:
-            values, = Sheets().read({BOOKS: len(SCHEMA[BOOKS]) + len(PUBLIC_CITY_COLUMNS)})
-        export(table(BOOKS, values, (*PUBLIC, "approved")), args.out)
+        from sync import build, fetch
+        build(json.loads(args.values.read_text(encoding="utf-8-sig")) if args.values else fetch(), args.out)
         return
     sheets = Sheets()
     values_by_tab = dict(zip(SCHEMA, sheets.read({name: len(fields) for name, fields in SCHEMA.items()}),

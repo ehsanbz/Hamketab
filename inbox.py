@@ -7,7 +7,7 @@ import re
 import uuid
 from pathlib import Path
 
-from catalog import SCHEMA, canonical_headers, plan, table
+from catalog import BOOKS, COPIES, LOG, SCHEMA, canonical_headers, plan, table
 
 ROOT = Path(__file__).resolve().parent
 INBOX = ROOT / "Inbox"
@@ -46,7 +46,14 @@ def write(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def check_tabs(snapshot):
+    expected = read(ROOT / ".local" / "production-tabs.local.json")
+    if any(snapshot[tab].get("sheetId") != expected.get(tab) for tab in SCHEMA):
+        raise ValueError("Check the original production workbook and tab IDs")
+
+
 def prepare(photo, observations, snapshot, members=None):
+    check_tabs(snapshot)
     digest = photo_id(photo)
     positions = [item["slot"] for item in observations]
     if not positions or len(positions) != len(set(positions)):
@@ -97,6 +104,13 @@ def confirmed(journal, snapshot):
 def archive(photo, journal, snapshot, inbox=INBOX, journal_path=None):
     if photo not in scan(inbox) or photo_id(photo) != journal["photo_id"]:
         raise ValueError("The original inbox image is no longer available or has changed")
+    check_tabs(snapshot)
+    events = journal["rows"][LOG]
+    if not events or all(event["result"] == "review" for event in events) and not journal["rows"][COPIES]:
+        raise ValueError("Review-only photo retained for reconciliation")
+    keys = {r["book_id"] for r in table(BOOKS, snapshot[BOOKS]["values"], ("book_id",))}
+    if any(row["book_id"] not in keys for row in journal["rows"][COPIES]):
+        raise ValueError("A copy's book is missing")
     if confirmed(journal, snapshot) != "confirmed":
         raise ValueError("Sheets has not confirmed every expected row")
     if journal_path and not journal.get("verified"):

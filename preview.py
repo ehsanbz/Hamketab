@@ -5,7 +5,8 @@ import argparse
 import base64
 from pathlib import Path
 
-from catalog import BOOKS, COPIES, PREVIEW, PUBLIC, SITE, atomic_text, publishable, table
+from catalog import BOOKS, COPIES, PREVIEW, PUBLIC, SITE, atomic_text, table
+from sync import project, VOCAB
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("source", type=Path)
@@ -19,31 +20,15 @@ source = json.loads(args.source.read_text(encoding="utf-8-sig"))
 if args.sheet_snapshot or args.design_snapshot:
     rows = table(BOOKS, source[BOOKS]["values"], ("book_id", *PREVIEW))
     copies = table(COPIES, source[COPIES]["values"], ("book_id", "member_id", "city"))
-    locations = {}
-    access = {}
-    for copy in copies:
-        if copy["member_id"]:
-            location = {key: copy[key] for key in ("member_id", "city")}
-            members = locations.setdefault(copy["book_id"], [])
-            if location not in members:
-                members.append(location)
-        if copy["city"]:
-            cities = access.setdefault(copy["book_id"], {})
-            cities[copy["city"]] = (cities.get(copy["city"], False) or
-                                     copy.get("loan_allowed") in {"بله", "مجاز", "قابل امانت", "YES", "TRUE"})
-    projected = [
-        dict(row, approved="تأیید",
-             public_cities="؛".join(access.get(row["book_id"], {})),
-             public_lending_cities="؛".join(city for city, yes in access.get(row["book_id"], {}).items() if yes))
-        for row in rows
-    ]
-    books = publishable(projected)
+    registry = table(VOCAB, source[VOCAB]["values"], ("city_key", "city_fa", "genre", "topic"))
+    books = project([dict(row, approved="تأیید") for row in rows], copies, registry)
     if args.sheet_snapshot:
         for book, row in zip(books, rows, strict=True):
-            book["copies"] = locations.get(row["book_id"], [])
+            book["copies"] = [{k: c[k] for k in ("member_id", "city")} for c in copies
+                              if c["book_id"] == row["book_id"] and c["member_id"]]
 else:
     books = source
-fields = {*PUBLIC, "access"}
+fields = {*PUBLIC, "access", "genre", "topics"}
 if args.sheet_snapshot:
     fields.add("copies")
 if not isinstance(books, list) or not all(isinstance(book, dict) and set(book) == fields for book in books):

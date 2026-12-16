@@ -59,14 +59,38 @@ test("multiple books, repeated title, review, partial failure and same-plan retr
 test("public edit updates export and private fields never leave the worker", () => {
   const pending = { title: "Pending", author: "Author", language: "فارسی", approved: "" };
   const approved = { ...pending, title: "Approved", approved: "تأیید", isbn: "9780140328721",
-    member_id: "PRIVATE", private_note: "SECRET", public_cities: "برلین" };
-  const first = JSON.parse(JSON.stringify(hkPublic([pending, approved])));
+    member_id: "PRIVATE", private_note: "SECRET", book_id:"k" };
+  const first = JSON.parse(JSON.stringify(hkPublic([pending, approved],
+    [{city:"Berlin",book_id:"k",loan_allowed:"Yes",loan_status:"Available"},
+     {city:"هامبورگ",book_id:"k",loan_allowed:"Yes",loan_status:"On loan"}],
+    [{city_key:"berlin",city_fa:"برلین"},{city_key:"hamburg",city_fa:"هامبورگ"}])));
   assert.equal(first.length, 1);
   assert.equal(first[0].isbn, approved.isbn);
   assert.equal(first[0].access[0].city, "برلین");
+  assert.deepEqual(first[0].access.map(x=>x.states),[["available"],["on_loan"]]);
   assert.equal(JSON.stringify(first).includes("PRIVATE"), false);
   assert.equal(JSON.stringify(first).includes("SECRET"), false);
   assert.equal(hkPublic([{ ...approved, title: "Edited" }])[0].title, "Edited");
   assert.throws(() => hkPublic([{ ...approved, publisher: "https://example.test/private" }]), /invalid_public_metadata/);
   assert.equal(hkMember("unregistered.jpg", {})[0], "");
+});
+
+test("classification requires exact ISBN, author and title", ()=>{
+  const b={title:"Example",author:"Writer",isbn:"9780140328721"};
+  const m={title:b.title,authors:[{name:b.author}],identifiers:{isbn_13:[b.isbn]},
+    subjects:[{name:"Fiction"},{name:"Family"}]};
+  assert.equal(runtime.hkClassify(b,m).genre,"رمان");
+  assert.equal(runtime.hkClassify(b,m).topics,"خانواده");
+  assert.equal(runtime.hkClassify({...b,author:"Other"},m),null);
+  assert.equal(runtime.hkClassify({...b,isbn:""},m),null);
+  assert.equal(runtime.hkClassify(b,{...m,subjects:[{name:"Fiction"}]}),null);
+});
+
+test("lending is normalized independently of import",()=>{
+  const values=["Available","On loan","","Not applicable"];
+  runtime.hkNormalizeLending({headers:["loan_status"],rows:values.map((v,i)=>({
+    row:i+2,data:{loan_allowed:i?"Yes":"No",loan_status:v}})),
+    sheet:{getRange:n=>({getFormula:()=>"",getDisplayValue:()=>values[n-2],
+      setValue:v=>{values[n-2]=v}})}},2,5);
+  assert.deepEqual(values,["Not applicable","On loan","Unknown","Unknown"]);
 });
