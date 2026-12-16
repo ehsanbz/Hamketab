@@ -1,28 +1,25 @@
-name: Publish Hamketab catalog
+name: Hamketab catalog
 on:
   push:
-    branches: [main]
-    paths: ['site/**', 'catalog.py', '.github/workflows/pages.yml']
+    branches: [main, catalog-review]
+    paths: ['site/**', '*.py', '.github/workflows/pages.yml', 'cloud/**']
   workflow_dispatch:
   schedule:
-    - cron: '27 * * * *'
-permissions:
-  contents: read
-  id-token: write
-  pages: write
+    - cron: '47 * * * *'
+
+permissions: {}
 concurrency:
-  group: github-pages
+  group: hamketab-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
-  deploy:
-    if: >-
-      github.repository == 'ehsanbz/Hamketab' && github.ref == 'refs/heads/main' &&
-      (github.event_name != 'schedule' || vars.HAMKETAB_SOURCE == 'sheets')
+  verify:
+    if: github.repository == 'ehsanbz/Hamketab' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/catalog-review')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,36 +28,39 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -B -m unittest discover -s . -v
-      - run: node --check site/catalog.js
+      - run: node --check site/catalog.js && node cloud/test_worker.cjs
       - id: google
-        if: vars.HAMKETAB_SOURCE == 'sheets'
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ secrets.HAMKETAB_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.HAMKETAB_SERVICE_ACCOUNT }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/spreadsheets.readonly
+          access_token_lifetime: 300s
           create_credentials_file: false
-      - name: Build validated catalog
+      - name: Validate approved export
         env:
-          SOURCE: ${{ vars.HAMKETAB_SOURCE }}
           HAMKETAB_SHEET_ID: ${{ secrets.HAMKETAB_SHEET_ID }}
           HAMKETAB_SHEETS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: |
           mkdir publish
-          if [[ "$SOURCE" == sheets ]]; then
-            python -B catalog.py sync --out publish/catalog.json
-          elif [[ -z "$SOURCE" && -z "$HAMKETAB_SHEET_ID" ]]; then
-            # Only the reviewed snapshot may ship while live Sheets sync is disabled.
-            echo '5a1f83afad6f3caa714fbd246a3f6a9c1b815df3c099b2a102c3a210f5024b10  site/catalog.json' | sha256sum --check
-            cp site/catalog.json publish/
-          else
-            exit 1
-          fi
+          python -B sync.py publish/catalog.json
           cp site/{index.html,style.css,catalog.js,Vazirmatn.woff2,Vazirmatn-OFL.txt,.nojekyll} publish/
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_APPROVED == 'true' && false
         with:
           path: publish
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && vars.HAMKETAB_PUBLICATION_APPROVED == 'true' && false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
