@@ -20,35 +20,30 @@ function hkConfig() {
   return { ...result, props };
 }
 
-function installHourly() {
-  const config = hkConfig();
-  const book = hkProduction(config);
-  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'hkEdited')) {
-    ScriptApp.newTrigger('hkEdited').forSpreadsheet(book).onEdit().create();
-  }
-  if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === 'hourly')) {
-    ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
-  }
+function installTwiceDaily() {
+  const config=hkConfig(), book=hkProduction(config);
+  const inbox=DriveApp.getFolderById(config.INBOX_ID);
+  if(!hkParents(inbox,config.ROOT_ID)||!hkParents(DriveApp.getFolderById(config.ARCHIVE_ID),config.INBOX_ID))
+    throw Error('unexpected_folders');
+  const handlers=ScriptApp.getProjectTriggers().map(t=>t.getHandlerFunction());
+  if(handlers.includes('hourly')) throw Error('Inspect the previous trigger before switching');
+  if(!handlers.includes('hkEdited')) ScriptApp.newTrigger('hkEdited').forSpreadsheet(book).onEdit().create();
+  if(!handlers.includes('intakeMorning')) ScriptApp.newTrigger('intakeMorning').timeBased()
+    .atHour(1).nearMinute(30).everyDays(1).inTimezone('Etc/UTC').create();
+  if(!handlers.includes('intakeAfternoon')) ScriptApp.newTrigger('intakeAfternoon').timeBased()
+    .atHour(13).nearMinute(30).everyDays(1).inTimezone('Etc/UTC').create();
 }
 
-function hourly(event) {
+function intakeMorning(event) { hkScheduled(event); }
+function intakeAfternoon(event) { hkScheduled(event); }
+
+function hkScheduled(event) {
   if (!event || !event.triggerUid) throw Error('scheduled_trigger_required');
   hkLocked(() => {
-    const config = hkConfig();
-    const spreadsheet = hkProduction(config);
-    try {
-      hkRunInbox(config, spreadsheet);
-    } finally {
-      try { hkMaintain(spreadsheet); } finally { hkRefresh(config, spreadsheet); }
-      if (spreadsheet.getSheetByName('آزمون ابری ' + HK_TABS.books)) hkRefresh(config, spreadsheet, true);
+    const config=hkConfig(), spreadsheet=hkProduction(config);
+    try { hkRunInbox(config,spreadsheet); } finally {
+      if(config.props.getProperty('TEST_ONLY')!=='true') hkMaintain(spreadsheet);
     }
-  });
-}
-
-function refreshCatalog() {
-  hkLocked(() => {
-    const config = hkConfig();
-    hkRefresh(config, hkProduction(config));
   });
 }
 
@@ -136,8 +131,10 @@ function hkMatch(books, book) {
 function hkPlan(state, observations, hash, member, city, makeId) {
   const plan = Object.fromEntries(Object.keys(HK_FIELDS).map(key => [key, []]));
   plan.links = [];
+  plan.approvals = [];
   const books = state.books.slice();
   const copies = state.copies.slice();
+  const samePhoto=new Map();
   const seen = new Set(state.log.map(item => item.observation_id));
   const slots = new Set();
   if (!Array.isArray(observations) || !observations.length || observations.length > 50) throw Error('invalid_observations');
@@ -151,13 +148,17 @@ function hkPlan(state, observations, hash, member, city, makeId) {
     let reason = hkText(raw.reason).slice(0, 400);
     if (!reason && (!book.title || !book.author || !book.language)) reason = 'عنوان، نویسنده یا زبان نیاز به بررسی دارد';
     if (!reason && book.isbn && !hkISBN(book.isbn)) reason = 'شابک خوانده‌شده معتبر نیست';
-    let match = reason ? false : hkMatch(books, book);
+    const fingerprint=JSON.stringify(HK_BIB.map(k=>hkNorm(book[k])));
+    let match = reason ? false : samePhoto.get(fingerprint)||hkMatch(books, book);
     if (!reason && match === false) reason = 'تطبیق نسخه نیاز به بررسی دارد';
     if (!reason && !match) {
       match = { ...book, book_id: makeId(), approved: '' };
       books.push(match);
       plan.books.push(match);
+      if(raw.autoApprove===true && raw.verifiedISBN===true && hkISBN(book.isbn) && member && city &&
+         !raw.metadata_issue && HK_BIB.every(k=>k==='isbn'||hkSafeText(book[k]))) plan.approvals.push(match.book_id);
     }
+    if(match) samePhoto.set(fingerprint,match);
     reason = [reason, hkText(raw.metadata_issue).slice(0, 400), member ? (city ? '' : 'شهر نسخه مشخص نیست') : 'عضو قفسه مشخص نشده است']
       .filter(Boolean).join('؛ ');
     let result = reason ? 'review' : 'duplicates';
@@ -269,26 +270,87 @@ function hkRunInbox(config, spreadsheet) {
   if (!hkParents(archive, inbox.getId()) || !hkParents(inbox, config.ROOT_ID)) throw Error('unexpected_folders');
   const fixtures = JSON.parse(config.props.getProperty('FIXTURES_JSON') || '{}');
   const reviewed = JSON.parse(config.props.getProperty('REVIEWED_JSON') || '{}');
-  const files = inbox.getFiles();
-  const until = Date.now() + 160000;
-  let visited = 0, pending;
-  while (files.hasNext() && visited < 25 && Date.now() < until) {
-    const file = files.next();
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.getMimeType())) continue;
-    const testOnly = Boolean(fixtures[file.getId()]);
-    const source = testOnly ? fixtures[file.getId()] : reviewed[file.getId()];
+  const files = inbox.getFiles(), until=Date.now()+165000;
+  let visited=0, failed=0;
+  while(files.hasNext() && visited<15 && Date.now()<until) {
+    const file=files.next();
+    if(!['image/jpeg','image/png','image/webp'].includes(file.getMimeType())) continue;
+    const id=file.getId(), fixture=fixtures[id], testOnly=Boolean(fixture);
+    if(!testOnly && config.props.getProperty('TEST_ONLY')==='true') continue;
+    if(!testOnly && /^TEST-/i.test(file.getName())) {
+      hkAwaitReview(file,spreadsheet,{},hkLedger(spreadsheet));
+      continue;
+    }
     try {
-      if (!source) {
-        if (!pending) pending=hkLedger(spreadsheet);
-        if (hkAwaitReview(file,spreadsheet,config.members,pending)) visited++;
+      if(!hkParents(file,config.INBOX_ID)) continue;
+      const ledger=hkLedger(spreadsheet);
+      if(file.getSize()>12000000 || file.getMimeType()==='image/webp') {
+        if(!ledger.rows.some(r=>r.data.file_id===id&&r.data.error==='unsupported_image')) {
+          hkSaveLedger(ledger,ledger.sheet.getLastRow()+1,{file_id:id,sha256:file.getSize()<=12000000?hkHash(file.getBlob()):'',state:'needs_review',error:'unsupported_image'});
+        }
         continue;
       }
-      visited++;
-      hkProcessFile(file, inbox, archive, spreadsheet, source, config.members, testOnly);
+      const pending=ledger.rows.find(r=>r.data.file_id===id && ['needs_photo_review','historical_match'].includes(r.data.error));
+      if(pending && Date.parse(pending.data.updated_at)>=file.getLastUpdated().getTime()) continue;
+      const blob=file.getBlob(), hash=hkHash(blob);
+      if(fixture && fixture.sha256!==hash) throw Error('fixture_hash_mismatch');
+      const existing=ledger.rows.find(r=>r.data.file_id===id && r.data.sha256===hash);
+      const prior=existing?.data;
+      if(prior?.error==='needs_photo_review' || prior?.error==='historical_match') continue;
+      let source=fixture ? null : reviewed[id];
+      if(!source) {
+        const previous=ledger.rows.find(r=>r.data.sha256===hash && r.data.plan_json &&
+          ['verified','archived'].includes(r.data.state));
+        const saved=prior?.plan_json || previous?.data.plan_json;
+        if(saved) {
+          const plan=JSON.parse(saved);
+          const [member]=hkMember(file.getName(),config.members);
+          if(plan.links?.some(l=>l.member_id!==member) || previous && Boolean(fixtures[previous.data.file_id])!==testOnly) {
+            if(!existing) hkSaveLedger(ledger,ledger.sheet.getLastRow()+1,
+              {file_id:id,sha256:hash,state:'needs_review',error:'conflicting_member'});
+            continue;
+          }
+          source={sha256:hash,observations:plan.log.map(x=>({slot:x.slot}))};
+        } else {
+          if(ledger.rows.some(r=>r.data.sha256===hash && r.data.file_id!==id &&
+             ['prepared','retry','recognizing'].includes(r.data.state))) continue;
+          const row=existing?.row || ledger.sheet.getLastRow()+1;
+          const record={file_id:id,sha256:hash,state:'recognizing',error:''};
+          const state=hkWorksheetState(spreadsheet,testOnly);
+          if(state.log.rows.some(r=>r.data.photo_id===hash)) {
+            hkSaveLedger(ledger,row,{...record,state:'needs_review',error:'historical_match'});
+            continue;
+          }
+          visited++;
+          hkSaveLedger(ledger,row,record);
+          try {
+            const text=hkDriveText(blob);
+            const observations=hkExtract(text,state.books.rows.map(r=>r.data),fixture);
+            if(!testOnly) {
+              const known=hkRead(spreadsheet.getSheetByName('واژگان'),['city_key','city_fa']).rows;
+              const [member,city]=hkMember(file.getName(),config.members);
+              for(const o of observations) if(o.verifiedISBN) {
+                o.autoApprove=!!member && !!city && known.some(v=>v.data.city_key===city.toLowerCase() || v.data.city_fa===city);
+                if(!o.autoApprove) o.metadata_issue='پیش از تأیید، عضو و شهر نسخه را بررسی کنید';
+              }
+            }
+            source={sha256:hash,observations,failOnce:testOnly&&fixture.failOnce===true};
+          } catch(e) {
+            const code=/^(ocr_text_failed|conversion_failed|isbn_lookup_failed|too_many_books|incomplete_test_read)$/.test(e.message)?e.message:'ocr_service_error';
+            hkSaveLedger(ledger,row,{...record,state:'retry',error:code});
+            failed++;
+            continue;
+          }
+        }
+      }
+      hkProcessFile(file,inbox,archive,spreadsheet,source,config.members,testOnly);
     } catch (error) {
+      if(error.message!=='needs_photo_review') failed++;
       console.warn('Photo retained for retry or review.');
     }
   }
+  console.info('Recognition attempts: '+visited+', failures: '+failed);
+  if(failed) throw Error('Check the private intake ledger');
 }
 
 function hkProcessFile(file, inbox, archive, spreadsheet, fixture, members, testOnly=true) {
@@ -321,7 +383,30 @@ function hkProcessFile(file, inbox, archive, spreadsheet, fixture, members, test
         hkSaveLedger(ledger, row, record);
       }
       const plan = JSON.parse(record.plan_json);
+      const stored=hkLedger(spreadsheet).rows.find(r=>r.row===row)?.data;
+      if(stored?.file_id!==file.getId() || stored.sha256!==hash || stored.plan_json!==record.plan_json)
+        throw Error('unconfirmed_sheet_write_ledger');
       hkCommit(state, plan, testOnly && fixture.failOnce === true && !record.error && plan.books.length > 0);
+      if(!testOnly && !plan.approvalAttempted && plan.approvals?.length) {
+        // Persist intent first so retries never reapprove a manually cleared cell.
+        plan.approvalAttempted=true;
+        record.plan_json=JSON.stringify(plan);
+        hkSaveLedger(ledger,row,record);
+        if(hkLedger(spreadsheet).rows.find(r=>r.row===row)?.data.plan_json!==record.plan_json)
+          throw Error('unconfirmed_sheet_write_ledger');
+        for(const id of plan.approvals) {
+          const tab=hkRead(state.books.sheet,HK_FIELDS.books);
+          const found=tab.rows.find(r=>r.data.book_id===id);
+          const item=plan.books.find(r=>r.book_id===id);
+          if(!found || !item || !hkConfirmed('books',found.data,item) || !plan.links.some(l=>l.book_id===id)) throw Error('readback_conflict_books');
+          const cell=tab.sheet.getRange(found.row,tab.headers.indexOf('approved')+1);
+          if(cell.isBlank() && !cell.getNote()) {
+            cell.setValue('تأیید').setNote('Library metadata · ISBN + title + author verified');
+            SpreadsheetApp.flush();
+            if(cell.getDisplayValue()!=='تأیید') throw Error('unconfirmed_sheet_write_approval');
+          }
+        }
+      }
       record.state = 'verified';
       record.error = '';
       hkSaveLedger(ledger, row, record);
@@ -379,35 +464,6 @@ function hkPublic(rows, copies=[], vocabulary=[]) {
     return { ...book, genre:row.genre||'', topics:tags,
       access:[...places].map(([city,states])=>({city,states:[...states]})) };
   });
-}
-
-function hkRefresh(config, spreadsheet, testOnly) {
-  const table = hkRead(spreadsheet.getSheetByName((testOnly ? 'آزمون ابری ' : '') + HK_TABS.books), HK_FIELDS.books);
-  const copies=hkRead(spreadsheet.getSheetByName((testOnly ? 'آزمون ابری ' : '') + HK_TABS.copies),HK_FIELDS.copies);
-  const registry=hkRead(spreadsheet.getSheetByName('واژگان'),['city_key','city_fa','genre','topic']);
-  const json = JSON.stringify(hkPublic(table.rows.map(r=>r.data),copies.rows.map(r=>r.data),registry.rows.map(r=>r.data))).replace(/</g, '\\u003c');
-  const templateId = config.props.getProperty('PREVIEW_TEMPLATE_ID');
-  const root = DriveApp.getFolderById(config.ROOT_ID);
-  const template = templateId ? DriveApp.getFileById(templateId) : null;
-  if (template && !hkParents(template, root.getId())) throw Error('preview_template_outside_root');
-  const html = template ? template.getBlob().getDataAsString('UTF-8') : '';
-  if (template && !html.includes('__HAMKETAB_PUBLIC_JSON__')) throw Error('invalid_preview_template');
-  if (html) hkSetFile(config, root, testOnly ? 'TEST_PREVIEW_ID' : 'PREVIEW_ID',
-    testOnly ? 'test-preview.html' : 'preview.html', html.replace('__HAMKETAB_PUBLIC_JSON__', json));
-  hkSetFile(config, root, testOnly ? 'TEST_CATALOG_ID' : 'CATALOG_ID',
-    testOnly ? 'test-catalog-preview.json' : 'catalog-preview.json', json);
-}
-
-function hkSetFile(config, root, key, name, content) {
-  const id = config.props.getProperty(key);
-  if (id) {
-    const file = DriveApp.getFileById(id);
-    if (!hkParents(file, root.getId())) throw Error('output_outside_root');
-    if (file.getBlob().getDataAsString('UTF-8') !== content) file.setContent(content);
-  } else {
-    const file = root.createFile(name, content, MimeType.PLAIN_TEXT);
-    config.props.setProperty(key, file.getId());
-  }
 }
 
 function hkProduction(config) {
@@ -510,4 +566,143 @@ function hkMaintain(spreadsheet) {
   }
   hkCells(reviews,pending,reviews.sheet.getLastRow()+1);
   SpreadsheetApp.flush();
+}
+
+
+// Native conversion within this user's Drive. Never upload photos to a third-party endpoint.
+function hkDriveText(blob) {
+  const temp=Drive.Files.create({name:'Hamketab OCR '+Utilities.getUuid(),
+    mimeType:'application/vnd.google-apps.document'}, blob.setName('scan'),
+    {fields:'id,mimeType,shared',ocrLanguage:'fa'});
+  if(!temp?.id) throw Error('conversion_failed');
+  try {
+    if(temp.shared || temp.mimeType!=='application/vnd.google-apps.document') throw Error('conversion_failed');
+    const url='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(temp.id)+'/export?mimeType=text%2Fplain';
+    for(let i=0;i<3;i++) {
+      const r=UrlFetchApp.fetch(url,{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+        followRedirects:false,muteHttpExceptions:true});
+      if(r.getResponseCode()===200) return r.getContentText('UTF-8').replace(/^\uFEFF/,'');
+      Utilities.sleep(1200);
+    }
+    throw Error('ocr_text_failed');
+  } finally { DriveApp.getFileById(temp.id).setTrashed(true); }
+}
+
+function hkWords(t) {
+  return hkNorm(t).replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15))
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+
+function hkFindISBN(text) {
+  const source=text.replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15));
+  const found=[];
+  for(const match of source.matchAll(/(?:^|[^\d])(97[89](?:[ \t\-–]*\d){10})(?!\d)|(?:ISBN(?:-10)?|شابک)[ :：]*(\d(?:[ \t\-–]*\d){8}[ \t\-–]*[0-9Xx])(?!\d)/gim)) {
+    const n=hkISBN((match[1]||match[2]).replace(/–/g,'-'));
+    if(n) found.push(n);
+  }
+  return [...new Set(found)];
+}
+function hkSafeText(value) {
+  const s=hkText(value).normalize('NFKC');
+  return s.length<=250 && !/^[=+@-]|[<>@\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069]|www\.|https?:|[a-z]{2,}-\d{2,}|[A-Za-z0-9_-]{24,}|(?:\p{Nd}[\s().+-]*){7,}|(?:[a-z0-9-]+\.)+(?:de|ir|com|net|org|io|me)\b|(?:straße|strasse|platz|weg)\s*\d|(?:خیابان|کوچه|پلاک)\s*\d/iu.test(s);
+}
+
+function hkLookup(isbn) {
+  if(!isbn || hkISBN(isbn)!==isbn) return null;
+  // Only a checksum-valid ISBN leaves Drive. No image, names or OCR transcript in the query.
+  Utilities.sleep(1100);
+  const primary=UrlFetchApp.fetch('https://openlibrary.org/api/books?format=json&jscmd=data&bibkeys=ISBN:'+isbn,
+    {muteHttpExceptions:true,followRedirects:false});
+  if(primary.getResponseCode()===200) {
+    const b=JSON.parse(primary.getContentText())['ISBN:'+isbn];
+    const valid=ids=>[...(ids?.isbn_13||[]),...(ids?.isbn_10||[])].some(n=>hkISBN(n)===isbn);
+    if(valid(b?.identifiers) && /^\/books\/OL\d+M$/.test(b?.key) && b.title && b.authors?.length &&
+       b.authors.every(a=>hkText(a.name))) {
+      Utilities.sleep(1100);
+      const ed=UrlFetchApp.fetch('https://openlibrary.org'+b.key+'.json',{muteHttpExceptions:true,followRedirects:false});
+      if(ed.getResponseCode()===200) {
+        const e=JSON.parse(ed.getContentText()), code=e.languages?.[0]?.key?.split('/').pop();
+        const language=({per:'فارسی',fas:'فارسی',eng:'انگلیسی',deu:'آلمانی',ger:'آلمانی',fra:'فرانسوی',
+          fre:'فرانسوی',spa:'اسپانیایی',ara:'عربی',ita:'ایتالیایی',tur:'ترکی',rus:'روسی',kur:'کردی'})[code];
+        if(valid(e) && hkWords(e.title)===hkWords(b.title) && e.languages?.length===1 && language)
+          return {title:b.title, author:b.authors.map(a=>a.name).join('، '),isbn,language,
+            publisher:hkText(b.publishers?.[0]?.name),year:hkText(b.publish_date).match(/\b\d{4}\b/)?.[0]||''};
+      }
+    }
+  }
+  const response=UrlFetchApp.fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn,
+    {muteHttpExceptions:true,followRedirects:false});
+  if(response.getResponseCode()!==200) {
+    if(primary.getResponseCode()!==200) throw Error('isbn_lookup_failed');
+    return null;
+  }
+  const matches=(JSON.parse(response.getContentText()).items||[]).map(r=>r.volumeInfo)
+    .filter(v=>v?.industryIdentifiers?.some(x=>hkISBN(x.identifier)===isbn));
+  if(matches.length!==1) return null;
+  const v=matches[0];
+  const language=({fa:'فارسی',en:'انگلیسی',de:'آلمانی',fr:'فرانسوی',es:'اسپانیایی',
+    ar:'عربی',it:'ایتالیایی',tr:'ترکی',ru:'روسی',ku:'کردی'})[v.language];
+  if(!language || !v.title || !v.authors?.length || v.authors.some(a=>!hkText(a))) return null;
+  return {title:hkText(v.title),author:v.authors.join('، '),language,isbn,
+    publisher:hkText(v.publisher),year:hkText(v.publishedDate).match(/^\d{4}/)?.[0]||''};
+}
+
+function hkEvidence(book, isbn, words) {
+  return !!book && !!isbn && hkISBN(book.isbn)===isbn && !!book.language &&
+    !!hkWords(book.title) && !!hkWords(book.author) &&
+    words.includes(' '+hkWords(book.title)+' ') && words.includes(' '+hkWords(book.author)+' ') &&
+    HK_BIB.every(k=>k==='isbn'||hkSafeText(book[k]));
+}
+
+function hkExtract(text,existing,fixture,lookup=hkLookup) {
+  const words=' '+hkWords(text)+' ', rows=[];
+  const add=entry=>rows.push({...entry,slot:'ocr_'+(rows.length+1)});
+  if(fixture) {
+    // Test only. Count observed title/author pairs against the isolated fixture dictionary.
+    const used=new Map();
+    for(const ref of fixture.observations) {
+      if(!ref.title||!ref.author) continue;
+      const title=hkWords(ref.title), author=hkWords(ref.author);
+      const n=used.get(title)||0;
+      if(words.split(' '+title+' ').length-1>n && words.split(' '+author+' ').length-1>n) {
+        add({title:ref.title,author:ref.author,language:ref.language});
+        used.set(title,n+1);
+      }
+    }
+    if(/[□☐�]/.test(text)) add({reason:'عنوان روی تصویر خوانا نیست'});
+    if(rows.length!==fixture.observations.length) throw Error('incomplete_test_read');
+    return rows;
+  }
+  const numbers=hkFindISBN(text);
+  if(numbers.length>30) throw Error('too_many_books');
+  for(const isbn of numbers) {
+    const book=lookup(isbn);
+    if(!hkEvidence(book,isbn,words)) {
+      add({reason:'تطبیق شابک با عنوان و نویسنده روی تصویر قطعی نیست',visible_title:isbn,title:isbn});
+      continue;
+    }
+    const ambiguous=existing.some(e=>hkWords(e.title)===hkWords(book.title) &&
+      hkWords(e.author)===hkWords(book.author) && !hkISBN(e.isbn));
+    if(ambiguous) add({...book,reason:'ویرایش مشابه بدون شابک در فهرست وجود دارد'});
+    else add({...book,verifiedISBN:true});
+  }
+  // Existing copies still require edition evidence. Never merge by a title alone.
+  for(const b of existing) {
+    if(!hkWords(b.title)||!hkWords(b.author)||!words.includes(' '+hkWords(b.title)+' ') ||
+       !words.includes(' '+hkWords(b.author)+' ') || numbers.includes(hkISBN(b.isbn))) continue;
+    if(rows.some(r=>hkWords(r.title)===hkWords(b.title))) continue;
+    add({title:b.title,author:b.author,reason:'عنوان و نویسنده خوانده شد؛ ویرایش یا شابک را بررسی کنید'});
+  }
+  let remaining=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  for(const r of rows.filter(r=>r.verifiedISBN)) {
+    const matched=[r.title,r.author,r.publisher,r.year].map(hkWords).filter(Boolean);
+    remaining=remaining.filter(s=>!matched.includes(hkWords(s)) && !hkFindISBN(s).includes(r.isbn));
+  }
+  for(const snippet of remaining.slice(0,Math.max(0,48-rows.length))) {
+    add({title:hkSafeText(snippet)?snippet.slice(0,180):'',reason:'متن خوانده‌شده به نسخهٔ قطعی متصل نشد'});
+  }
+  if(!rows.length || remaining.length>0 && rows.length>=48 || /[□☐�]/.test(text))
+    add({reason:'بخش ناخوانا یا چندپهلو؛ عکس اصلی را بررسی کنید'});
+  if(rows.length>50) throw Error('too_many_books');
+  return rows;
 }

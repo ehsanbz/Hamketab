@@ -138,3 +138,46 @@ test("verify physical links before archive, survive a partial write and replay",
   assert.equal(storage,inbox);
   assert.equal(moves,1);
 });
+
+test("native drive OCR preserves repeated books and the unreadable position in a synthetic shelf",()=>{
+  const text="\nTest shelf A Test shelf B Test shelf A☐☐☐☐☐\nTest author A\nTest author B\nTest author A\nSynthetic fixture · no private photo\n";
+  const items=runtime.hkExtract(text,[],{observations});
+  assert.equal(items.length,4);
+  assert.equal(items[0].title,items[2].title);
+  assert.ok(items[3].reason);
+  const empty={books:[],copies:[],review:[],log:[]};
+  const plan=hkPlan(empty,items,hash,"EXAMPLE-01","برلین",()=>Math.random().toString());
+  assert.deepEqual([plan.books.length,plan.copies.length,plan.log.length,plan.review.length],[2,2,4,1]);
+  assert.equal(plan.approvals.length,0);
+});
+test("ISBN approval requires a valid code and both independent text matches",()=>{
+  const b={title:"Fantastic Mr. Fox",author:"Roald Dahl",language:"انگلیسی",isbn:"9780140328721"};
+  const text="Fantastic Mr. Fox\nRoald Dahl\nشابک ۹۷۸-۰-۱۴-۰۳۲۸۷۲-۱";
+  const extract=(txt,ref)=>runtime.hkExtract(txt,[],null,()=>ref);
+  const good=extract(text,b);
+  assert.equal(good.filter(x=>x.verifiedISBN).length,1);
+  for(const changed of [{author:"Other"}, {title:"Wrong"}, {isbn:"9780000000000"}, {publisher:"sample@example.org"},{publisher:"EXAMPLE-01"},{language:""}])
+    assert.equal(extract(text,{...b,...changed}).some(x=>x.verifiedISBN),false);
+  assert.equal(extract(text.replace("Roald Dahl",""),b).some(x=>x.verifiedISBN),false);
+  assert.equal(extract("عنوان ناخوانا",b).some(x=>x.verifiedISBN),false);
+  const prior={books:[{...b,isbn:""}],copies:[],review:[],log:[]};
+  assert.ok(!runtime.hkExtract(text,prior.books,null,()=>b).some(x=>x.verifiedISBN));
+  const empty={...prior,books:[]};
+  good[0].autoApprove=true;
+  const p=hkPlan(empty,good,hash,"EXAMPLE-01","برلین",()=>Math.random().toString());
+  assert.equal(p.approvals.length,1);
+  assert.equal(p.books[0].approved,"");
+  assert.equal(hkPlan(empty,good,hash,"","",()=>"k").approvals.length,0);
+});
+test("temporary Drive doc is trashed on export failure, source untouched",()=>{
+  let trashed="",created=0;
+  Object.assign(runtime,{Utilities:{getUuid:()=>"stub",sleep(){}},Drive:{Files:{create:(m,b,o)=>{
+    created++;assert.equal(m.mimeType,"application/vnd.google-apps.document");assert.equal(o.ocrLanguage,"fa");
+    return {id:"temporary",mimeType:m.mimeType,shared:false};
+  }}},ScriptApp:{getOAuthToken:()=>"stub"},DriveApp:{getFileById:id=>({setTrashed:()=>{trashed=id;}})},
+  UrlFetchApp:{fetch:url=>{assert.equal(url.startsWith("https://www.googleapis.com/drive/v3/files/temporary/export?"),true);
+    return {getResponseCode:()=>503};}}});
+  assert.throws(()=>runtime.hkDriveText({setName:()=>"scan"}),/ocr_text_failed/);
+  assert.equal(created,1);
+  assert.equal(trashed,"temporary");
+});
